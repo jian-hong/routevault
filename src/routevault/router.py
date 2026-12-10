@@ -94,6 +94,9 @@ class RoutingTable:
         if key in self.routes:
             return list(self.routes[key])
 
+        if key in {"default", "auto"} and "*" in self.routes:
+            return list(self.routes["*"])
+
         primary = parse_model_or_target(
             requested_model, default_timeout=self.default_timeout_seconds
         )
