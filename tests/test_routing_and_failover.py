@@ -102,9 +102,7 @@ async def test_failover_across_openai_timeout_anthropic_503_to_groq_success(
         side_effect=httpx.ReadTimeout("openai read timeout")
     )
     respx.post("https://api.anthropic.com/v1/messages").mock(
-        return_value=httpx.Response(
-            503, json={"error": {"message": "Anthropic overloaded"}}
-        )
+        return_value=httpx.Response(503, json={"error": {"message": "Anthropic overloaded"}})
     )
     respx.post("https://api.groq.com/openai/v1/chat/completions").mock(
         return_value=httpx.Response(
@@ -363,9 +361,7 @@ async def test_route_exhausted_and_gate_block_recorded_in_audit(tmp_path: Path) 
         ledger=ledger,
         passphrase="test-pass",
     )
-    req = ChatCompletionRequest(
-        model="ha", messages=[ChatMessage(role="user", content="Ping")]
-    )
+    req = ChatCompletionRequest(model="ha", messages=[ChatMessage(role="user", content="Ping")])
     with pytest.raises(RouteExhaustedError):
         await router.dispatch(req)
 

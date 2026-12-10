@@ -1,46 +1,29 @@
 # routevault
 
+A local-first OpenAI-compatible LLM router with encrypted keys, egress gate, per-model budgets, failover, and SQLite audit logging.
+
+![RouteVault offline quickstart: budget cap, soft cutover, audit log](assets/demo.gif)
+
 [![CI](https://github.com/jian-hong/routevault/actions/workflows/ci.yml/badge.svg)](https://github.com/jian-hong/routevault/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://github.com/jian-hong/routevault/blob/main/LICENSE)
+[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/downloads/)
 
-A local-first LLM provider router with per-model budgets, failover, and a leave-machine gate for API keys.
+**Author:** Jian Hong (Gerald) Oo
 
-![RouteVault spend ledger and budget cutover demo](assets/demo.gif)
+## Why
 
-## Why RouteVault
+Teams want OpenAI-compatible SDKs and tools, but production traffic needs local guardrails before packets leave the laptop.
+RouteVault sits on `localhost` with an encrypted key vault, a leave-machine egress gate, per-model spend caps, and failover across providers.
+Every request is audited in SQLite with token estimates, USD cost, and whether traffic left the machine.
 
-Point any OpenAI-compatible SDK or `curl` client at `http://127.0.0.1:8000/v1/chat/completions` and get four local guardrails before a single packet leaves your machine:
+## 60-second quickstart (offline, no API keys)
 
-- **Encrypted local key vault:** Provider keys stay encrypted at rest (`PBKDF2-HMAC-SHA256` + `AES-256-GCM`, `0600` file permissions) under `~/.routevault/vault.enc.json`.
-- **Leave-machine egress gate:** Keys are never decrypted or attached unless the outbound destination passes the active gate (`allowlist` bound to canonical HTTPS hosts `api.openai.com`, `api.anthropic.com`, and `api.groq.com`, `local_only`, or `deny_all`).
-- **Per-model SQLite spend caps:** Track daily and monthly USD spend per provider and model with configurable soft cutover to a cheaper model and strict hard stops (`HTTP 429`).
-- **Ordered error-class failover and audit log:** Automatically fail over across OpenAI, Anthropic, and Groq on timeouts, transport errors, `429` rate limits, and `5xx` upstream errors while rejecting non-retryable `400` payload errors immediately. Every request writes an SQLite audit record (`model`, `tokens`, `cost_usd`, `left_machine`, `status`, `failover_attempts`).
-
-## Install
-
-Requires **Python 3.11+**.
+Verified in CI by `bash scripts/smoke_readme_quickstart.sh`.
 
 ```bash
-git clone https://github.com/jian-hong/routevault.git
-cd routevault
-python3 -m venv .venv
-source .venv/bin/activate
+python3 -m venv .venv && source .venv/bin/activate
 pip install -e .
-```
 
-For development and running tests:
-
-```bash
-pip install -e ".[dev]"
-```
-
-## Quickstart
-
-### 1. Instant Offline Quickstart (No API Keys Required)
-
-Run RouteVault in `--stub` mode to verify routing, SQLite spend tracking, soft-budget model cutover, and audit logs completely offline (`left_machine=false`):
-
-```bash
-# Configure a $0.0005 daily cap on openai/gpt-4o with 50% soft cutover to groq/llama-3.1-8b-instant
 routevault budget set \
   --provider openai \
   --model gpt-4o \
@@ -48,129 +31,121 @@ routevault budget set \
   --soft-ratio 0.5 \
   --fallback-model groq/llama-3.1-8b-instant
 
-# Start the local proxy in offline stub mode
 routevault serve --stub --port 8000
 ```
 
-In another terminal, send chat completion requests:
+In another terminal:
 
 ```bash
-curl -i http://127.0.0.1:8000/v1/chat/completions \
+curl -fsS http://127.0.0.1:8000/v1/chat/completions \
   -H "Content-Type: application/json" \
   -d '{
     "model": "openai/gpt-4o",
     "messages": [{"role": "user", "content": "Summarize service health."}],
     "max_tokens": 40
   }'
-```
 
-Inspect live spend and the local audit log:
-
-```bash
 routevault budget status
 routevault audit --limit 10
 ```
 
-### 2. Live Provider Routing (OpenAI, Anthropic, Groq)
-
-Store provider keys in the local passphrase-encrypted vault (keys are read via hidden prompt or `--stdin`):
+Inspect a route without network or key release:
 
 ```bash
-export ROUTEVAULT_PASSPHRASE="replace-with-your-local-passphrase"
-
-routevault keys add openai
-routevault keys add anthropic
-routevault keys add groq
-
-# Set provider and global spend caps
-routevault budget set --provider openai --model gpt-4o --daily 2.00 --monthly 30.00 \
-  --soft-ratio 0.8 --fallback-model groq/llama-3.1-8b-instant
-routevault budget set --provider "*" --model "*" --daily 5.00 --monthly 75.00
-
-# Start proxy with an ordered failover chain and explicit provider egress allowlist
-routevault serve \
-  --host 127.0.0.1 \
-  --port 8000 \
-  --gate allowlist \
-  --allow-providers openai,anthropic,groq \
-  --chain openai/gpt-4o,anthropic/claude-3-5-sonnet-latest,groq/llama-3.3-70b-versatile \
-  --timeout 15
+routevault dry-run --stub --model openai/gpt-4o --message "Plan only"
 ```
 
-Use any OpenAI SDK client against `http://127.0.0.1:8000/v1`:
+## Features
 
-```python
-from openai import OpenAI
+- **OpenAI-compatible proxy:** `POST /v1/chat/completions`, `GET /v1/models`, health, ledger, and audit endpoints.
+- **Encrypted vault:** `routevault keys add|list|remove` with `PBKDF2-HMAC-SHA256` + `AES-256-GCM` (`0600` files).
+- **Egress gate:** `allowlist`, `local_only`, and `deny_all` with canonical HTTPS host checks before key decryption.
+- **Budgets:** Daily and monthly USD caps per provider/model with soft cutover and hard stop (`HTTP 429`).
+- **Failover:** Ordered OpenAI, Anthropic, and Groq adapters with timeout and error-class routing (`respx` tested).
+- **Dry-run:** `POST /v1/dry-run`, header `X-RouteVault-Dry-Run: true`, and `routevault dry-run`.
+- **Offline stub:** `--stub` mode for CI, demos, and quickstart with zero provider credentials.
 
-client = OpenAI(base_url="http://127.0.0.1:8000/v1", api_key="local-routevault")
-resp = client.chat.completions.create(
-    model="default",
-    messages=[{"role": "user", "content": "Give three tips for resilient API routing."}],
-)
-print(resp.choices[0].message.content)
+## Architecture
+
+```mermaid
+flowchart LR
+  client[OpenAI client / curl]
+  api[FastAPI /v1/chat/completions]
+  router[RouteVaultRouter]
+  gate[EgressGate]
+  vault[(KeyVault encrypted)]
+  ledger[(SQLite SpendLedger)]
+  adapters[Provider adapters]
+  upstream[OpenAI / Anthropic / Groq APIs]
+
+  client --> api --> router
+  router --> ledger
+  router --> gate
+  gate --> vault
+  gate --> adapters
+  adapters --> upstream
+  router --> ledger
 ```
 
-To lock the proxy down so no key or request can ever leave `localhost`:
+## Benchmarks and quality metrics
+
+Numbers below come from committed result files (re-run commands in [benchmarks/README.md](benchmarks/README.md)).
+
+| Metric | Value | Source |
+| --- | --- | --- |
+| Automated tests | 26 | [benchmarks/results/repo_metrics.json](benchmarks/results/repo_metrics.json) (`recorded_at`: 2026-12-10T08:42:40Z) |
+| Line coverage (`routevault`) | 88.49% | [benchmarks/results/repo_metrics.json](benchmarks/results/repo_metrics.json) |
+| Direct stub adapter p50 latency | 0.025 ms | [benchmarks/results/latency_benchmark.json](benchmarks/results/latency_benchmark.json) (`recorded_at`: 2026-12-10T08:42:46Z) |
+| FastAPI proxy (ASGI) p50 latency | 15.88 ms | [benchmarks/results/latency_benchmark.json](benchmarks/results/latency_benchmark.json) |
+| Proxy overhead p50 (ASGI minus stub) | 15.853 ms | [benchmarks/results/latency_benchmark.json](benchmarks/results/latency_benchmark.json) |
+
+**Reproduce latency numbers:**
 
 ```bash
-routevault serve --gate local_only
+python benchmarks/run_latency_benchmark.py --output benchmarks/results/latency_benchmark.json
+python scripts/render_benchmark_charts.py
 ```
 
-## Demo
+Hardware note: last run used an Ubuntu VM, Python 3.12, offline stub mode, `httpx.ASGITransport` (in-process ASGI, not a live TCP socket).
 
-### Reproducible Terminal Demo
+![Offline stub latency chart from committed JSON](assets/latency_overhead_chart.png)
 
-Run the self-contained cutover script (starts a temporary local instance, sends two `curl` calls across the soft-cap boundary, and prints the spend ledger and audit log):
+## How RouteVault compares (honest)
 
-```bash
-bash examples/demo_cutover.sh
-```
+| | RouteVault | [LiteLLM](https://github.com/BerriAI/litellm) proxy | [OpenRouter](https://openrouter.ai/) hosted API | Direct provider SDK |
+| --- | --- | --- | --- | --- |
+| Keys stay on your machine by default | Yes (encrypted vault + gate) | Depends on deployment | No (hosted) | Yes |
+| Per-model local spend caps + audit SQLite | Built-in | Custom wiring | Dashboard only | None |
+| Egress gate before key release | Built-in | Not core | N/A | N/A |
+| Offline / mock CI path | `--stub` + dry-run | Varies | No | Varies |
+| Maturity / ecosystem | Early MVP (0.1.0) | Large community | Production hosted | Vendor-native |
 
-### Google Colab Notebook (Groq Free Tier)
+RouteVault optimizes for **local guardrails** and auditability, not maximum provider coverage on day one.
 
-Open [`notebooks/routevault_groq_quickstart.ipynb`](notebooks/routevault_groq_quickstart.ipynb) in Google Colab or Jupyter to run the proxy against Groq's free tier (`llama-3.3-70b-versatile` -> `llama-3.1-8b-instant`), with automatic fallback to `--stub` mode when no API key is supplied.
+## Roadmap
 
-## CLI Reference
+See [ROADMAP.md](ROADMAP.md) and open [enhancement issues](https://github.com/jian-hong/routevault/issues?q=is%3Aissue+is%3Aopen+label%3Aenhancement).
 
-| Command | Description |
-| --- | --- |
-| `routevault serve` | Start the FastAPI `/v1/chat/completions` proxy (`--gate`, `--allow-providers`, `--chain`, `--timeout`, `--stub`) |
-| `routevault keys add <provider>` | Encrypt and store an API key in `vault.enc.json` |
-| `routevault keys list` | List provider names stored in the encrypted vault |
-| `routevault keys remove <provider>` | Delete a provider key from the encrypted vault |
-| `routevault budget set` | Upsert daily/monthly USD caps (`--provider`, `--model`, `--daily`, `--monthly`, `--soft-ratio`, `--fallback-model`) |
-| `routevault budget status` | Display current UTC daily/monthly spend and active caps (`--json` supported) |
-| `routevault audit` | Inspect recent request audit entries including `tokens`, `cost_usd`, and `egress=local|remote` |
+Good starting points (label **`good first issue`** when filed):
 
-## HTTP Endpoints and Telemetry Headers
+- Public pricing JSON loader for `CostEstimator`
+- Documentation hardening checklist
+- Extra unit tests for adapter error mapping
 
-- `POST /v1/chat/completions` - OpenAI-compatible chat completions endpoint
-- `GET /v1/models` - List built-in supported `provider/model` identifiers
-- `GET /v1/ledger/summary` - Current UTC daily/monthly spend breakdown and active caps
-- `GET /v1/audit?limit=20` - Recent audit log entries
-- `GET /health` - Health, version, and active egress gate mode
+## Contributing
 
-Successful completion responses include transparent routing headers:
-
-- `X-RouteVault-Provider`: Resolved upstream provider (`openai`, `anthropic`, `groq`, `local`)
-- `X-RouteVault-Model`: Resolved model identifier
-- `X-RouteVault-Cost-USD`: Estimated USD cost from observed prompt and completion tokens
-- `X-RouteVault-Left-Machine`: `true` if sent to a remote host, `false` if handled on loopback/stub
-- `X-RouteVault-Failover-Attempts`: Number of retryable upstream failures recovered via failover
-- `X-RouteVault-Budget-Status`: `ok` or `soft_stop`
-- `X-RouteVault-Cutover`: `true` when soft-budget cutover switched to a cheaper fallback model
-
-## Tests and Static Analysis
+Read [CONTRIBUTING.md](CONTRIBUTING.md), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md), and [SECURITY.md](SECURITY.md).
 
 ```bash
-ruff check src tests
+pip install -e ".[dev]"
+ruff check src tests scripts benchmarks
+ruff format --check src tests scripts benchmarks
 mypy src tests
-pytest -v
+pytest --cov=routevault --cov-fail-under=80
+bash scripts/smoke_readme_quickstart.sh
 ```
 
-## Roadmap and Contributing
-
-See [ROADMAP.md](ROADMAP.md) for planned adapters and features, and [CONTRIBUTING.md](CONTRIBUTING.md) for development guidelines.
+**Help wanted:** adapter streaming, observability (`/metrics`, OTEL), and deployment guides. Pick an open issue or file one with the feature template.
 
 ## License
 

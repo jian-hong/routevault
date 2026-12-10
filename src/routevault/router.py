@@ -29,10 +29,12 @@ from routevault.models import (
     AuditRecord,
     BudgetStatus,
     ChatCompletionRequest,
+    DryRunReport,
     ProviderTarget,
     RouteDispatchResult,
 )
 from routevault.pricing import CostEstimator
+from routevault.targets import parse_model_or_target
 from routevault.vault import KeyVault
 
 DEFAULT_RETRYABLE_CLASSES: frozenset[ErrorClass] = frozenset(
@@ -43,27 +45,6 @@ DEFAULT_RETRYABLE_CLASSES: frozenset[ErrorClass] = frozenset(
         ErrorClass.SERVER_ERROR,
     }
 )
-
-
-def infer_provider_for_model(model: str) -> str:
-    """Infer default provider name from a bare model identifier."""
-    lower = model.strip().lower()
-    if lower.startswith(("claude-",)):
-        return "anthropic"
-    if lower.startswith(("llama-", "mixtral-", "gemma")):
-        return "groq"
-    if lower == "stub":
-        return "local"
-    return "openai"
-
-
-def parse_model_or_target(spec: str, default_timeout: float = 15.0) -> ProviderTarget:
-    """Parse 'provider/model' or bare 'model' into a ProviderTarget."""
-    cleaned = spec.strip()
-    if "/" in cleaned:
-        return ProviderTarget.parse(cleaned, default_timeout=default_timeout)
-    provider = infer_provider_for_model(cleaned)
-    return ProviderTarget(provider=provider, model=cleaned, timeout_seconds=default_timeout)
 
 
 @dataclass(slots=True)
@@ -146,6 +127,24 @@ class RouteVaultRouter:
         self._external_client = http_client
         self.stub_mode = stub_mode
 
+    def inspect(self, request: ChatCompletionRequest, now: datetime | None = None) -> DryRunReport:
+        """Plan a request route without network I/O or decrypting remote API keys."""
+        from routevault.dry_run import plan_dry_run
+
+        targets = self.routing_table.resolve(request.model)
+        return plan_dry_run(
+            request=request,
+            targets=targets,
+            vault=self.vault,
+            gate=self.gate,
+            ledger=self.ledger,
+            estimator=self.estimator,
+            adapters=self.adapters,
+            passphrase=self.passphrase,
+            stub_mode=self.stub_mode,
+            now=now,
+        )
+
     async def dispatch(
         self,
         request: ChatCompletionRequest,
@@ -153,9 +152,7 @@ class RouteVaultRouter:
     ) -> RouteDispatchResult:
         """Route a chat completion request through budget checks, gate checks, and failover."""
         request_id = f"rv-{uuid.uuid4().hex[:16]}"
-        timestamp_iso = (now or datetime.now(UTC)).astimezone(UTC).strftime(
-            "%Y-%m-%dT%H:%M:%S.%fZ"
-        )
+        timestamp_iso = (now or datetime.now(UTC)).astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
         if request.stream:
             err = UpstreamProviderError(
@@ -235,10 +232,7 @@ class RouteVaultRouter:
                 now=now,
             )
 
-            if (
-                initial_check.status == BudgetStatus.SOFT_STOP
-                and initial_check.fallback_model
-            ):
+            if initial_check.status == BudgetStatus.SOFT_STOP and initial_check.fallback_model:
                 fallback_target = parse_model_or_target(
                     initial_check.fallback_model,
                     default_timeout=target.timeout_seconds,
@@ -388,9 +382,8 @@ class RouteVaultRouter:
             except UpstreamProviderError as up_err:
                 any_left_machine = any_left_machine or up_err.left_machine
                 attempt_errors.append(up_err)
-                can_failover = (
-                    up_err.error_class in self.failover_policy.retryable_classes
-                    and (idx + 1 < total_targets)
+                can_failover = up_err.error_class in self.failover_policy.retryable_classes and (
+                    idx + 1 < total_targets
                 )
                 if can_failover:
                     failover_attempts += 1

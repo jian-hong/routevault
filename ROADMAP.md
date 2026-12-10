@@ -16,7 +16,7 @@ Planned follow-up milestones (tracked in GitHub Issues):
 
 ## Reliability and Safety Modes
 7. **Rate-limit aware retry with Retry-After** - Respect upstream `Retry-After` and `x-ratelimit-reset-*` headers with bounded jitter before or alongside provider failover.
-8. **"Dry-run" mode that never leaves the machine** - Inspect resolved provider routes, gate decisions, and upper-bound cost estimates for real payloads without decrypting keys or opening sockets.
+8. **Dry-run extensions** - Baseline dry-run shipped in v0.1.0; extend with richer policy simulation, batch dry-runs, and UI integration without leaving the machine.
 
 ## Observability and UI
 9. **Prometheus metrics endpoint** - Expose `/metrics` counters and histograms for spend USD, token throughput, failover counts, and gate denials.

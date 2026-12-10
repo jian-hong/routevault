@@ -19,6 +19,7 @@ dist/
 .mypy_cache/
 .ruff_cache/
 .coverage
+coverage.json
 htmlcov/
 
 # Local RouteVault runtime data (encrypted vaults and SQLite ledgers)

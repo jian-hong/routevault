@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import FastAPI, Query
+from fastapi import FastAPI, Header, Query
 from fastapi.responses import JSONResponse
 
 from routevault.exceptions import (
@@ -88,8 +88,17 @@ def create_app(router: RouteVaultRouter) -> FastAPI:
         ]
         return {"object": "list", "data": models}
 
+    @app.post("/v1/dry-run")
+    async def dry_run_endpoint(payload: ChatCompletionRequest) -> dict[str, object]:
+        return router.inspect(payload).model_dump()
+
     @app.post("/v1/chat/completions", response_model=None)
-    async def chat_completions(payload: ChatCompletionRequest) -> JSONResponse:
+    async def chat_completions(
+        payload: ChatCompletionRequest,
+        x_routevault_dry_run: str | None = Header(default=None, alias="X-RouteVault-Dry-Run"),
+    ) -> JSONResponse:
+        if x_routevault_dry_run and x_routevault_dry_run.strip().lower() in {"1", "true", "yes"}:
+            return JSONResponse(status_code=200, content=router.inspect(payload).model_dump())
         try:
             result = await router.dispatch(payload)
         except BudgetHardStopError as exc:

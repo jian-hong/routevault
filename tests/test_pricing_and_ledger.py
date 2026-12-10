@@ -104,9 +104,7 @@ def test_budget_math_daily_and_monthly_soft_and_hard_stops(tmp_path: Path) -> No
     assert check_soft.fallback_model == "groq/llama-3.1-8b-instant"
 
     # Pre-call cost of $0.002 pushes projected daily spend ($0.0105) over $0.010 hard cap
-    check_hard = ledger.check_budget(
-        "openai", "gpt-4o", estimated_cost_usd=0.002, now=fixed_day
-    )
+    check_hard = ledger.check_budget("openai", "gpt-4o", estimated_cost_usd=0.002, now=fixed_day)
     assert check_hard.status == BudgetStatus.HARD_STOP
     assert check_hard.triggered_period == "daily"
     assert check_hard.cap_usd == pytest.approx(0.010)

@@ -15,7 +15,7 @@ from routevault.config import RouteVaultPaths
 from routevault.exceptions import RouteVaultError
 from routevault.gate import EgressGate, GateMode
 from routevault.ledger import SpendLedger
-from routevault.models import BudgetRule, ProviderTarget
+from routevault.models import BudgetRule, ChatCompletionRequest, ChatMessage, ProviderTarget
 from routevault.router import RouteVaultRouter, RoutingTable
 from routevault.server import create_app
 from routevault.vault import DEFAULT_KDF_ITERATIONS, KeyVault
@@ -157,6 +157,37 @@ def build_parser() -> argparse.ArgumentParser:
     audit_p.add_argument("--limit", type=int, default=20, help="Max rows to display (default: 20)")
     audit_p.add_argument("--json", action="store_true", help="Emit JSON records")
 
+    dry_p = subparsers.add_parser(
+        "dry-run",
+        help="Inspect routing, budget, and gate decisions without network or key release",
+    )
+    dry_p.add_argument("--model", required=True, help="Requested model or alias")
+    dry_p.add_argument(
+        "--message",
+        default="Dry-run inspection message",
+        help="Sample user message for token/cost estimation",
+    )
+    dry_p.add_argument(
+        "--gate",
+        choices=[m.value for m in GateMode],
+        default=GateMode.ALLOWLIST.value,
+        help="Egress gate mode to evaluate (default: allowlist)",
+    )
+    dry_p.add_argument(
+        "--allow-providers",
+        default="openai,anthropic,groq",
+        help="Comma-separated providers permitted by the egress gate",
+    )
+    dry_p.add_argument("--chain", default=None, help="Optional failover chain for model alias *")
+    dry_p.add_argument("--timeout", type=float, default=15.0, help="Per-hop timeout seconds")
+    dry_p.add_argument("--passphrase", default=None, help="Vault passphrase for key availability")
+    dry_p.add_argument(
+        "--stub",
+        action="store_true",
+        help="Evaluate as offline stub routing (no remote key required)",
+    )
+    dry_p.add_argument("--json", action="store_true", help="Emit JSON dry-run report")
+
     return parser
 
 
@@ -277,9 +308,7 @@ def run_cli(argv: Sequence[str] | None = None) -> int:
                     print("\nConfigured caps:")
                     for b in summary["budgets"]:
                         daily_s = (
-                            f"${b['daily_cap_usd']:.4f}"
-                            if b["daily_cap_usd"] is not None
-                            else "-"
+                            f"${b['daily_cap_usd']:.4f}" if b["daily_cap_usd"] is not None else "-"
                         )
                         monthly_s = (
                             f"${b['monthly_cap_usd']:.4f}"
@@ -310,6 +339,40 @@ def run_cli(argv: Sequence[str] | None = None) -> int:
                     f"{rec.resolved_provider}/{rec.resolved_model:<26}  "
                     f"tokens={rec.total_tokens:<5}  cost=${rec.cost_usd:.6f}  "
                     f"egress={egress_tag}"
+                )
+            return 0
+
+        if args.command == "dry-run":
+            router = build_router_from_args(args, paths)
+            request = ChatCompletionRequest(
+                model=str(args.model),
+                messages=[ChatMessage(role="user", content=str(args.message))],
+            )
+            report = router.inspect(request)
+            if args.json:
+                print(json.dumps(report.model_dump(), indent=2))
+                return 0
+            print(f"Requested model: {report.requested_model}")
+            if report.selected_provider:
+                print(
+                    f"Selected hop: {report.selected_provider}/{report.selected_model} "
+                    f"(budget={report.budget_status.value}, "
+                    f"cutover={report.cutover_applied}, "
+                    f"est_cost=${report.estimated_cost_usd:.6f}, "
+                    f"leave_machine={report.would_leave_machine})"
+                )
+            if report.detail:
+                print(f"Detail: {report.detail}")
+            for hop in report.hops:
+                key_state = (
+                    "key=?"
+                    if hop.key_available is None
+                    else ("key=yes" if hop.key_available else "key=no")
+                )
+                print(
+                    f"  [{hop.hop_index}] {hop.provider}/{hop.model} "
+                    f"budget={hop.budget_status.value} gate={'ok' if hop.gate_allowed else 'deny'} "
+                    f"{key_state} ready={hop.ready}"
                 )
             return 0
 

@@ -1,10 +1,10 @@
 # Contributing to RouteVault
 
-Thank you for contributing to RouteVault. This guide covers local setup, code quality checks, and security invariants.
+Maintainer: **Jian Hong (Gerald) Oo**
 
-## Local Development Setup
+## Development setup
 
-Requires Python 3.11 or newer.
+Requires Python 3.11+.
 
 ```bash
 git clone https://github.com/jian-hong/routevault.git
@@ -14,29 +14,42 @@ source .venv/bin/activate
 pip install -e ".[dev]"
 ```
 
-## Quality Checks
-
-Every pull request runs the full check suite in GitHub Actions across Python 3.11 and 3.12 on Ubuntu with zero external API keys:
+## Required checks (match CI)
 
 ```bash
-ruff check src tests
+ruff check src tests scripts benchmarks
+ruff format --check src tests scripts benchmarks
 mypy src tests
-pytest -v
-bash examples/demo_cutover.sh
+PYTEST_ADDOPTS= pytest --cov=routevault --cov-report=term-missing --cov-fail-under=80 -v
+bash scripts/smoke_readme_quickstart.sh
+python -m build
 ```
 
-All three static/test checks and the offline demo script must pass before merging.
+## Security rules
 
-## Security and Design Invariants
+1. Never commit real API keys, vault passphrases, or `.routevault/` artifacts.
+2. Remote calls require egress gate approval before `KeyVault` decryption.
+3. Every user-visible request path should record an audit row or an explicit dry-run exemption.
 
-1. **No plaintext secrets:** Never commit real API keys, tokens, or `.routevault/` artifacts. In tests, use clearly synthetic strings (for example `rv-mock-openai-token`) that cannot collide with real provider prefixes.
-2. **Gate before key decryption:** `EgressGate` authorization must execute before `KeyVault.get_key()` releases a secret for any remote HTTP call.
-3. **Complete audit trail:** Every handled request (including `hard_stopped`, `gate_blocked`, and `upstream_error` outcomes) must record an `AuditRecord` with accurate `left_machine` attribution.
-4. **Minimal dependencies:** Prefer Python standard library modules (`sqlite3`, `argparse`, `ipaddress`, `urllib.parse`) before adding third-party packages.
+## README numbers policy
 
-## Pull Request Workflow
+If you change performance or test metrics in the README, re-run:
 
-1. Pick an open issue from the repository backlog or open an issue describing your proposed change.
-2. Create a focused branch off `main`.
-3. Add unit and/or `respx` integration tests covering the behavior change.
-4. Ensure `ruff`, `mypy`, and `pytest` pass locally, then open a pull request against `main`.
+- `python benchmarks/run_latency_benchmark.py`
+- `PYTEST_ADDOPTS= python scripts/collect_repo_metrics.py`
+
+Commit updated JSON under `benchmarks/results/` and regenerate charts if needed.
+
+## Pull requests
+
+Use the GitHub PR template. Link related `enhancement` or `bug` issues.
+
+## Good first issues
+
+Look for labels **`good first issue`** and **`help wanted`** on the [issue tracker](https://github.com/jian-hong/routevault/issues).
+
+To seed the backlog (maintainers only, needs `gh` write access):
+
+```bash
+bash scripts/seed_github_issues.sh
+```

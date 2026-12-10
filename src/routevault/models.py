@@ -133,9 +133,7 @@ class ProviderTarget(BaseModel):
         """Parse 'provider/model' specification into a ProviderTarget."""
         cleaned = spec.strip()
         if "/" not in cleaned:
-            raise ValueError(
-                f"Expected 'provider/model' target format, got '{spec}'"
-            )
+            raise ValueError(f"Expected 'provider/model' target format, got '{spec}'")
         provider, model = cleaned.split("/", 1)
         provider = provider.strip().lower()
         model = model.strip()
@@ -155,3 +153,35 @@ class RouteDispatchResult(BaseModel):
     failover_attempts: int
     budget_status: BudgetStatus
     cutover_applied: bool = False
+
+
+class DryRunHop(BaseModel):
+    """One hop in a failover chain evaluated without network or key decryption."""
+
+    hop_index: int
+    provider: str
+    model: str
+    endpoint_url: str
+    budget_status: BudgetStatus
+    estimated_cost_usd: float
+    gate_allowed: bool
+    left_machine: bool
+    key_available: bool | None = None
+    gate_reason: str | None = None
+    ready: bool = False
+
+
+class DryRunReport(BaseModel):
+    """Offline inspection report for a chat completion request."""
+
+    object: Literal["routevault.dry_run"] = "routevault.dry_run"
+    requested_model: str
+    selected_provider: str | None = None
+    selected_model: str | None = None
+    cutover_applied: bool = False
+    budget_status: BudgetStatus = BudgetStatus.OK
+    would_hard_stop: bool = False
+    would_leave_machine: bool = False
+    estimated_cost_usd: float = 0.0
+    hops: list[DryRunHop] = Field(default_factory=list)
+    detail: str | None = None
