@@ -1,0 +1,9 @@
+{
+  "recorded_at": "2026-12-10T08:42:40Z",
+  "environment_note": "Local/CI run via scripts/collect_repo_metrics.py",
+  "test_count": 26,
+  "coverage_percent": 88.49,
+  "pytest_exit_code": 0,
+  "command_tests": "pytest --collect-only -q",
+  "command_coverage": "pytest --cov=routevault --cov-fail-under=80 -q"
+}

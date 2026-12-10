@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Python ${{ matrix.python-version }} (Ubuntu)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12"]
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: "pip"
+
+      - name: Install package and dev dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+
+      - name: Ruff lint
+        run: ruff check src tests scripts benchmarks
+
+      - name: Ruff format check
+        run: ruff format --check src tests scripts benchmarks
+
+      - name: Mypy strict type-check
+        run: mypy src tests
+
+      - name: Pytest with coverage gate
+        env:
+          PYTEST_ADDOPTS: ""
+        run: pytest --cov=routevault --cov-report=term-missing --cov-fail-under=80 -v
+
+      - name: README quickstart smoke test
+        run: bash scripts/smoke_readme_quickstart.sh
+
+      - name: Verify package build
+        run: python -m build
+
+      - name: Collect repo metrics artifact
+        env:
+          PYTEST_ADDOPTS: ""
+        run: python scripts/collect_repo_metrics.py
+
+      - name: Upload benchmark metrics
+        uses: actions/upload-artifact@v4
+        with:
+          name: repo-metrics-py${{ matrix.python-version }}
+          path: benchmarks/results/repo_metrics.json

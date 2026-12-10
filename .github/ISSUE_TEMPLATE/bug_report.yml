@@ -1,0 +1,45 @@
+name: Bug report
+description: Report incorrect behavior in RouteVault
+title: "[bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping improve RouteVault. Please avoid pasting real API keys or vault passphrases.
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Describe the bug and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: Include CLI flags, model name, and whether you used `--stub`.
+      placeholder: |
+        1. routevault serve --stub
+        2. curl POST /v1/chat/completions ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: RouteVault version or commit SHA
+  - type: dropdown
+    id: gate
+    attributes:
+      label: Gate mode
+      options:
+        - allowlist
+        - local_only
+        - deny_all
+        - stub
+        - unknown
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs or audit rows (redact secrets)
+      render: shell

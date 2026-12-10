@@ -1,0 +1,39 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Distribution / packaging
+build/
+dist/
+*.egg-info/
+.eggs/
+
+# Testing and type checking caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+coverage.json
+htmlcov/
+
+# Local RouteVault runtime data (encrypted vaults and SQLite ledgers)
+.routevault/
+*.enc.json
+*.sqlite3
+*.sqlite3-shm
+*.sqlite3-wal
+
+# Environment files
+.env
+.env.*
+
+# Editor / OS
+.DS_Store
+.vscode/
+.idea/
